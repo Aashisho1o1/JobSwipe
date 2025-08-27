@@ -118,6 +118,56 @@ class DatabaseManager:
                 )
             """)
 
+            # ML features table for preference learning
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS ml_features (
+                    id SERIAL PRIMARY KEY,
+                    job_id TEXT REFERENCES jobs(id),
+                    feature_name TEXT NOT NULL,
+                    feature_value FLOAT,
+                    feature_text TEXT,
+                    extraction_method TEXT DEFAULT 'ai_analysis',
+                    created_at TIMESTAMP DEFAULT NOW()
+                )
+            """)
+
+            # User preferences with confidence scores
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS user_preferences (
+                    id SERIAL PRIMARY KEY,
+                    preference_type TEXT NOT NULL,
+                    preference_value TEXT NOT NULL,
+                    weight FLOAT DEFAULT 1.0,
+                    confidence_score FLOAT DEFAULT 0.5,
+                    source TEXT DEFAULT 'user_action',
+                    updated_at TIMESTAMP DEFAULT NOW(),
+                    UNIQUE(preference_type, preference_value)
+                )
+            """)
+
+            # User sessions for engagement tracking
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS user_sessions (
+                    id SERIAL PRIMARY KEY,
+                    session_start TIMESTAMP DEFAULT NOW(),
+                    session_end TIMESTAMP,
+                    jobs_viewed INTEGER DEFAULT 0,
+                    jobs_swiped_right INTEGER DEFAULT 0,
+                    jobs_swiped_left INTEGER DEFAULT 0,
+                    jobs_applied INTEGER DEFAULT 0,
+                    questions_answered INTEGER DEFAULT 0
+                )
+            """)
+
+            # Create indexes for better performance
+            await conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+                CREATE INDEX IF NOT EXISTS idx_jobs_ai_confidence ON jobs(ai_confidence_score DESC);
+                CREATE INDEX IF NOT EXISTS idx_user_feedback_job_action ON user_feedback(job_id, action);
+                CREATE INDEX IF NOT EXISTS idx_ml_features_job_name ON ml_features(job_id, feature_name);
+                CREATE INDEX IF NOT EXISTS idx_user_preferences_type ON user_preferences(preference_type);
+            """)
+
     # Job CRUD Operations
     async def create_job(self, job_data: Dict[str, Any]) -> str:
         """Create a new job record"""
@@ -267,6 +317,150 @@ class DatabaseManager:
                 "summary": dict(stats),
                 "recent_activity": [dict(row) for row in recent_activity]
             }
+
+    # ML and Preference Learning Methods
+    async def store_ml_features(self, job_id: str, features: Dict[str, Any]):
+        """Store ML features for a job"""
+        async with self.get_connection() as conn:
+            for feature_name, feature_data in features.items():
+                if isinstance(feature_data, dict):
+                    value = feature_data.get('value')
+                    text = feature_data.get('text')
+                    method = feature_data.get('method', 'ai_analysis')
+                else:
+                    value = feature_data if isinstance(feature_data, (int, float)) else None
+                    text = str(feature_data) if not isinstance(feature_data, (int, float)) else None
+                    method = 'direct'
+                
+                await conn.execute("""
+                    INSERT INTO ml_features (job_id, feature_name, feature_value, feature_text, extraction_method)
+                    VALUES ($1, $2, $3, $4, $5)
+                """, job_id, feature_name, value, text, method)
+
+    async def update_user_preference(self, preference_type: str, preference_value: str, 
+                                   weight: float = 1.0, confidence: float = 0.5, source: str = 'user_action'):
+        """Update or insert user preference with ML confidence scoring"""
+        async with self.get_connection() as conn:
+            await conn.execute("""
+                INSERT INTO user_preferences (preference_type, preference_value, weight, confidence_score, source)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (preference_type, preference_value)
+                DO UPDATE SET 
+                    weight = (user_preferences.weight * 0.7 + $3 * 0.3),
+                    confidence_score = GREATEST(user_preferences.confidence_score, $4),
+                    source = $5,
+                    updated_at = NOW()
+            """, preference_type, preference_value, weight, confidence, source)
+
+    async def get_user_preferences(self, min_confidence: float = 0.3) -> List[Dict[str, Any]]:
+        """Get user preferences with confidence threshold"""
+        async with self.get_connection() as conn:
+            rows = await conn.fetch("""
+                SELECT * FROM user_preferences 
+                WHERE confidence_score >= $1
+                ORDER BY weight DESC, confidence_score DESC
+            """, min_confidence)
+            return [dict(row) for row in rows]
+
+    async def get_interaction_patterns(self, days: int = 30) -> Dict[str, Any]:
+        """Analyze user interaction patterns for ML insights"""
+        async with self.get_connection() as conn:
+            patterns = await conn.fetchrow("""
+                SELECT 
+                    COUNT(*) as total_interactions,
+                    COUNT(CASE WHEN action = 'swipe_right' THEN 1 END) as swipes_right,
+                    COUNT(CASE WHEN action = 'swipe_left' THEN 1 END) as swipes_left,
+                    COUNT(CASE WHEN action = 'apply' THEN 1 END) as applications,
+                    AVG(CASE WHEN action = 'swipe_right' THEN 
+                        (feedback_data->>'time_spent')::float ELSE NULL END) as avg_time_positive
+                FROM user_feedback 
+                WHERE timestamp > NOW() - INTERVAL '{} days'
+            """.format(days))
+            
+            return dict(patterns) if patterns else {}
+
+    async def get_ml_insights(self, job_id: str) -> Dict[str, Any]:
+        """Get ML features and insights for a specific job"""
+        async with self.get_connection() as conn:
+            features = await conn.fetch("""
+                SELECT feature_name, feature_value, feature_text, extraction_method
+                FROM ml_features
+                WHERE job_id = $1
+            """, job_id)
+            
+            user_prefs = await self.get_user_preferences()
+            
+            return {
+                'features': [dict(row) for row in features],
+                'user_preferences': user_prefs,
+                'match_indicators': self._calculate_match_score(features, user_prefs)
+            }
+
+    def _calculate_match_score(self, features: List[Dict], preferences: List[Dict]) -> Dict[str, Any]:
+        """Calculate match score based on features and preferences"""
+        if not features or not preferences:
+            return {'score': 0.5, 'reasoning': 'Insufficient data for matching'}
+        
+        # Simple matching algorithm - can be enhanced with ML model
+        total_weight = 0
+        weighted_score = 0
+        matches = []
+        
+        for pref in preferences:
+            pref_type = pref['preference_type']
+            pref_value = pref['preference_value'].lower()
+            pref_weight = pref['weight']
+            
+            for feature in features:
+                feature_name = feature['feature_name']
+                feature_text = (feature['feature_text'] or '').lower()
+                
+                if (pref_type in feature_name.lower() or 
+                    pref_value in feature_text):
+                    total_weight += pref_weight
+                    weighted_score += pref_weight * pref['confidence_score']
+                    matches.append({
+                        'preference': pref_type,
+                        'feature': feature_name,
+                        'confidence': pref['confidence_score']
+                    })
+        
+        final_score = (weighted_score / total_weight) if total_weight > 0 else 0.5
+        
+        return {
+            'score': round(final_score, 3),
+            'matches': matches,
+            'reasoning': f'Matched {len(matches)} preferences with {total_weight:.1f} total weight'
+        }
+
+    async def start_user_session(self) -> int:
+        """Start a new user session and return session ID"""
+        async with self.get_connection() as conn:
+            session_id = await conn.fetchval("""
+                INSERT INTO user_sessions (session_start)
+                VALUES (NOW())
+                RETURNING id
+            """)
+            return session_id
+
+    async def update_session_stats(self, session_id: int, **stats):
+        """Update session statistics"""
+        async with self.get_connection() as conn:
+            updates = []
+            values = [session_id]
+            
+            for stat_name, stat_value in stats.items():
+                if stat_name in ['jobs_viewed', 'jobs_swiped_right', 'jobs_swiped_left', 'jobs_applied', 'questions_answered']:
+                    updates.append(f"{stat_name} = ${len(values) + 1}")
+                    values.append(stat_value)
+            
+            if updates:
+                query = f"""
+                    UPDATE user_sessions 
+                    SET {', '.join(updates)}, session_end = NOW()
+                    WHERE id = $1
+                """
+                await conn.execute(query, *values)
 
 # Global database manager instance
 db_manager = DatabaseManager()

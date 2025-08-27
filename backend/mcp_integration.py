@@ -1,43 +1,38 @@
-import sqlite3
 import json
+import asyncio
 from typing import List, Dict, Any
 from datetime import datetime
+from database import db_manager
 
 class MCPSpreadsheetTracker:
-    """MCP integration for job tracking in spreadsheets"""
+    """MCP integration for job tracking in spreadsheets - PostgreSQL Edition"""
     
-    def __init__(self, db_path: str = "jobs.db"):
-        self.db_path = db_path
+    def __init__(self):
+        # Use the shared PostgreSQL database manager
+        pass
     
-    def get_job_data_for_export(self) -> List[Dict[str, Any]]:
+    async def get_job_data_for_export(self) -> List[Dict[str, Any]]:
         """Get all job data formatted for spreadsheet export"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-        
-        cursor.execute('''
-            SELECT id, title, company, location, url, responsibilities, 
-                   qualifications, salary, job_type, status, created_at
-            FROM jobs 
-            ORDER BY created_at DESC
-        ''')
-        
-        rows = cursor.fetchall()
-        conn.close()
+        jobs = await db_manager.get_jobs(limit=1000)  # Get all jobs
         
         jobs_data = []
-        for row in rows:
+        for job in jobs:
+            responsibilities = json.loads(job['responsibilities']) if job['responsibilities'] else []
+            qualifications = json.loads(job['qualifications']) if job['qualifications'] else []
+            
             job_data = {
-                "Job ID": row[0],
-                "Title": row[1],
-                "Company": row[2],
-                "Location": row[3],
-                "URL": row[4],
-                "Key Responsibilities": "; ".join(json.loads(row[5])) if row[5] else "",
-                "Key Qualifications": "; ".join(json.loads(row[6])) if row[6] else "",
-                "Salary": row[7] or "",
-                "Job Type": row[8] or "",
-                "Status": row[9],
-                "Date Added": row[10],
+                "Job ID": job['id'],
+                "Title": job['title'],
+                "Company": job['company'],
+                "Location": job['location'] or "",
+                "URL": job['url'],
+                "Key Responsibilities": "; ".join(responsibilities),
+                "Key Qualifications": "; ".join(qualifications),
+                "Salary": job.get('salary', "") or "",
+                "Job Type": job.get('job_type', "") or "",
+                "Status": job['status'],
+                "Date Added": job['created_at'],
+                "AI Confidence": job.get('ai_confidence_score', 0.0),
                 "Applied Date": "",
                 "Follow-up Date": "",
                 "Interview Date": "",
@@ -48,31 +43,20 @@ class MCPSpreadsheetTracker:
         
         return jobs_data
     
-    def get_shortlisted_jobs(self) -> List[Dict[str, Any]]:
+    async def get_shortlisted_jobs(self) -> List[Dict[str, Any]]:
         """Get shortlisted jobs for application tracking"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-        
-        cursor.execute('''
-            SELECT id, title, company, location, url, status, created_at
-            FROM jobs 
-            WHERE status = 'shortlisted'
-            ORDER BY created_at DESC
-        ''')
-        
-        rows = cursor.fetchall()
-        conn.close()
+        jobs = await db_manager.get_jobs(status="shortlisted")
         
         shortlisted_jobs = []
-        for row in rows:
+        for job in jobs:
             job_data = {
-                "Job ID": row[0],
-                "Title": row[1],
-                "Company": row[2],
-                "Location": row[3],
-                "URL": row[4],
-                "Status": row[5],
-                "Date Added": row[6],
+                "Job ID": job['id'],
+                "Title": job['title'],
+                "Company": job['company'],
+                "Location": job['location'] or "",
+                "URL": job['url'],
+                "Status": job['status'],
+                "Date Added": job['created_at'],
                 "Priority": "High",
                 "Application Deadline": "",
                 "Application Status": "To Apply",
@@ -82,86 +66,33 @@ class MCPSpreadsheetTracker:
         
         return shortlisted_jobs
     
-    def update_application_status(self, job_id: str, status: str, notes: str = ""):
+    async def update_application_status(self, job_id: str, status: str, notes: str = ""):
         """Update application status for a job"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
+        # Update the job status using db_manager
+        await db_manager.update_job_status(job_id, status)
         
-        # Update the job status in the database
-        cursor.execute('''
-            UPDATE jobs 
-            SET status = ?
-            WHERE id = ?
-        ''', (status, job_id))
-        
-        # You could also create an applications table for more detailed tracking
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS application_tracking (
-                job_id TEXT,
-                status TEXT,
-                notes TEXT,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (job_id) REFERENCES jobs (id)
-            )
-        ''')
-        
-        cursor.execute('''
-            INSERT INTO application_tracking (job_id, status, notes)
-            VALUES (?, ?, ?)
-        ''', (job_id, status, notes))
-        
-        conn.commit()
-        conn.close()
+        # Update application tracking with notes
+        await db_manager.update_application_status(job_id, status, notes)
     
-    def generate_application_report(self) -> Dict[str, Any]:
+    async def generate_application_report(self) -> Dict[str, Any]:
         """Generate application progress report"""
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-        
-        # Get summary statistics
-        cursor.execute('''
-            SELECT status, COUNT(*) as count
-            FROM jobs
-            GROUP BY status
-        ''')
-        
-        status_counts = dict(cursor.fetchall())
-        
-        # Get recent activity
-        cursor.execute('''
-            SELECT title, company, status, created_at
-            FROM jobs
-            WHERE created_at >= datetime('now', '-7 days')
-            ORDER BY created_at DESC
-            LIMIT 10
-        ''')
-        
-        recent_activity = cursor.fetchall()
-        conn.close()
+        # Use the enhanced stats from db_manager
+        stats = await db_manager.get_application_stats()
         
         return {
-            "summary": {
-                "total_jobs": sum(status_counts.values()),
-                "shortlisted": status_counts.get("shortlisted", 0),
-                "applied": status_counts.get("applying", 0),
-                "dismissed": status_counts.get("dismissed", 0)
-            },
-            "recent_activity": [
-                {
-                    "title": row[0],
-                    "company": row[1],
-                    "status": row[2],
-                    "date": row[3]
-                }
-                for row in recent_activity
-            ]
+            "summary": stats.get("summary", {}),
+            "recent_activity": stats.get("recent_activity", []),
+            "ml_insights": {
+                "preferences_learned": len(await db_manager.get_user_preferences()),
+                "interaction_patterns": await db_manager.get_interaction_patterns()
+            }
         }
 
-# Example MCP functions for spreadsheet integration
-def export_to_google_sheets(spreadsheet_id: str, sheet_name: str = "Job Tracker"):
+# Example MCP functions for spreadsheet integration - Now PostgreSQL powered
+async def export_to_google_sheets(spreadsheet_id: str, sheet_name: str = "Job Tracker"):
     """Export job data to Google Sheets via MCP"""
     tracker = MCPSpreadsheetTracker()
-    jobs_data = tracker.get_job_data_for_export()
+    jobs_data = await tracker.get_job_data_for_export()
     
     # This would use the MCP Google Sheets integration
     # For now, return the data structure
@@ -173,10 +104,11 @@ def export_to_google_sheets(spreadsheet_id: str, sheet_name: str = "Job Tracker"
         "headers": list(jobs_data[0].keys()) if jobs_data else []
     }
 
-def export_to_excel(file_path: str = "job_tracker.xlsx"):
+async def export_to_excel(file_path: str = "job_tracker.xlsx"):
     """Export job data to Excel file via MCP"""
     tracker = MCPSpreadsheetTracker()
-    jobs_data = tracker.get_job_data_for_export()
+    jobs_data = await tracker.get_job_data_for_export()
+    shortlisted_jobs = await tracker.get_shortlisted_jobs()
     
     # This would use the MCP Excel integration
     return {
@@ -184,34 +116,28 @@ def export_to_excel(file_path: str = "job_tracker.xlsx"):
         "file_path": file_path,
         "sheets": {
             "All Jobs": jobs_data,
-            "Shortlisted": tracker.get_shortlisted_jobs()
+            "Shortlisted": shortlisted_jobs
         }
     }
 
-def send_application_reminder(job_id: str, reminder_type: str = "deadline"):
+async def send_application_reminder(job_id: str, reminder_type: str = "deadline"):
     """Send application reminder via MCP email integration"""
-    tracker = MCPSpreadsheetTracker()
-    
-    conn = sqlite3.connect(tracker.db_path)
-    cursor = conn.cursor()
-    cursor.execute('SELECT * FROM jobs WHERE id = ?', (job_id,))
-    job = cursor.fetchone()
-    conn.close()
+    job = await db_manager.get_job(job_id)
     
     if not job:
         return {"error": "Job not found"}
     
     reminder_message = {
-        "deadline": f"⏰ Application deadline approaching for {job[1]} at {job[2]}",
-        "follow_up": f"📝 Time to follow up on your application to {job[2]}",
-        "interview": f"🎯 Interview preparation reminder for {job[1]} position"
+        "deadline": f"⏰ Application deadline approaching for {job['title']} at {job['company']}",
+        "follow_up": f"📝 Time to follow up on your application to {job['company']}",
+        "interview": f"🎯 Interview preparation reminder for {job['title']} position"
     }
     
     return {
         "action": "send_notification",
         "type": "email",
-        "subject": f"JobSwipe AI Reminder: {job[1]} at {job[2]}",
+        "subject": f"JobSwipe AI Reminder: {job['title']} at {job['company']}",
         "message": reminder_message.get(reminder_type, reminder_message["deadline"]),
-        "job_url": job[4],
+        "job_url": job['url'],
         "priority": "high" if reminder_type == "deadline" else "normal"
     }

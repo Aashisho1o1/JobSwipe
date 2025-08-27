@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 import json
 import os
 from datetime import datetime
-import openai
+from openai import OpenAI
 from dotenv import load_dotenv
 import asyncio
 import logging
@@ -22,6 +22,9 @@ load_dotenv()
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# Initialize OpenAI client
+openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 # Modern FastAPI lifespan management
 @asynccontextmanager
@@ -42,7 +45,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="JobSwipe AI API", 
     version="2.0.0",
-    description="TikTok-style job discovery with AI assistance",
+    description="TikTok-style job discovery with AI assistance and ML preference learning",
     lifespan=lifespan
 )
 
@@ -53,8 +56,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-openai.api_key = os.getenv("OPENAI_API_KEY")
 
 async def notification_processor():
     """Background task to process pending notifications"""
@@ -89,8 +90,8 @@ class ApplicationData(BaseModel):
     application_url: str
     instructions: str
 
-# Initialize SQLite Database
 # Database initialization is now handled in the lifespan manager
+# Using PostgreSQL with enhanced ML features and preference learning
 
 def extract_job_from_url(url: str) -> dict:
     """Extract job details from various job site URLs"""
@@ -181,7 +182,7 @@ def summarize_job_with_ai(job_data: dict) -> dict:
     """
     
     try:
-        response = openai.ChatCompletion.create(
+        response = openai_client.chat.completions.create(
             model="gpt-3.5-turbo",
             messages=[{"role": "user", "content": prompt}],
             max_tokens=500
@@ -283,13 +284,16 @@ async def handle_job_action(job_id: str, action: JobAction):
         if not job_data:
             raise HTTPException(status_code=404, detail="Job not found")
         
-        # Record user feedback for learning
-        feedback_data = {
-            "action": action.action,
+        # Enhanced ML learning from user interaction
+        metadata = {
             "timestamp": datetime.now().isoformat(),
             "confidence": 0.85  # This could come from frontend user interaction
         }
-        await db_manager.record_user_feedback(job_id, action.action, feedback_data)
+        
+        # Use follow-up manager for ML feature extraction and learning
+        await follow_up_manager.analyze_and_learn_from_interaction(
+            job_id, action.action, metadata
+        )
         
         if action.action == "apply":
             # Update status to applying
@@ -333,7 +337,7 @@ async def prepare_application_assistance_v2(job_data: dict) -> ApplicationData:
         }}
         """
         
-        response = openai.ChatCompletion.create(
+        response = openai_client.chat.completions.create(
             model="gpt-3.5-turbo",
             messages=[{"role": "user", "content": prompt}],
             max_tokens=800
