@@ -1,6 +1,9 @@
 [build]
 builder = "nixpacks"
 
+[build.nixpacksConfig]
+startCommand = "playwright install chromium && uvicorn main:app --host 0.0.0.0 --port $PORT"
+
 [deploy]
 healthcheckPath = "/docs"
 healthcheckTimeout = 300
@@ -8,3 +11,4 @@ restartPolicyType = "on_failure"
 
 [env]
 PYTHON_VERSION = "3.11"
+PLAYWRIGHT_BROWSERS_PATH = "0"
