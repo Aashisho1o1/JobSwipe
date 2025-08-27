@@ -9,7 +9,6 @@ import os
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 from openai import OpenAI
-from database import db_manager
 import logging
 
 logger = logging.getLogger(__name__)
@@ -17,8 +16,9 @@ logger = logging.getLogger(__name__)
 class FollowUpManager:
     """Manages intelligent follow-up questions and mentor guidance"""
     
-    def __init__(self):
-        self.openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    def __init__(self, db_manager, openai_client: OpenAI):
+        self.db_manager = db_manager
+        self.openai_client = openai_client
         
     async def analyze_job_for_follow_ups(self, job_id: str, job_data: Dict[str, Any]):
         """Analyze job and generate intelligent follow-up questions"""
@@ -28,7 +28,7 @@ class FollowUpManager:
             
             # Store high-priority questions
             for question in questions:
-                await db_manager.create_follow_up_question(
+                await self.db_manager.create_follow_up_question(
                     job_id=job_id,
                     question=question['question'],
                     context=question['context'],
@@ -42,7 +42,7 @@ class FollowUpManager:
         """Generate mentor-style questions using AI with user preference context"""
         
         # Get user preferences for personalization
-        user_prefs = await db_manager.get_user_preferences()
+        user_prefs = await self.db_manager.get_user_preferences()
         pref_context = ""
         if user_prefs:
             pref_types = [p['preference_type'] for p in user_prefs[:3]]
@@ -137,7 +137,7 @@ class FollowUpManager:
     async def analyze_and_learn_from_interaction(self, job_id: str, action: str, metadata: Dict[str, Any] = None):
         """Analyze user interaction and extract ML features for preference learning"""
         try:
-            job_data = await db_manager.get_job(job_id)
+            job_data = await self.db_manager.get_job(job_id)
             if not job_data:
                 return
 
@@ -145,13 +145,13 @@ class FollowUpManager:
             features = await self._extract_ml_features(job_data)
             
             # Store features in database
-            await db_manager.store_ml_features(job_id, features)
+            await self.db_manager.store_ml_features(job_id, features)
             
             # Update user preferences based on interaction
             await self._update_preferences_from_action(job_data, action, features, metadata)
             
             # Record the interaction
-            await db_manager.record_user_feedback(job_id, action, metadata or {})
+            await self.db_manager.record_user_feedback(job_id, action, metadata or {})
             
         except Exception as e:
             logger.error(f"Error in interaction analysis: {e}")
@@ -232,7 +232,7 @@ class FollowUpManager:
         # Update preferences based on extracted features
         for feature_name, feature_data in features.items():
             if isinstance(feature_data, dict) and feature_data.get('text'):
-                await db_manager.update_user_preference(
+                await self.db_manager.update_user_preference(
                     preference_type=feature_name,
                     preference_value=feature_data['text'],
                     weight=weight,
@@ -242,7 +242,7 @@ class FollowUpManager:
         
         # Update company preference
         if job_data.get('company'):
-            await db_manager.update_user_preference(
+            await self.db_manager.update_user_preference(
                 preference_type='company',
                 preference_value=job_data['company'],
                 weight=weight * 0.7,  # Companies less stable preference
@@ -252,7 +252,7 @@ class FollowUpManager:
         
         # Update location preference
         if job_data.get('location'):
-            await db_manager.update_user_preference(
+            await self.db_manager.update_user_preference(
                 preference_type='location',
                 preference_value=job_data['location'],
                 weight=weight * 0.6,
@@ -263,7 +263,7 @@ class FollowUpManager:
     async def get_personalized_guidance(self, job_id: str) -> Dict[str, Any]:
         """Get personalized guidance for a specific job application"""
         try:
-            job_data = await db_manager.get_job(job_id)
+            job_data = await self.db_manager.get_job(job_id)
             if not job_data:
                 return {"error": "Job not found"}
 
@@ -355,6 +355,4 @@ class NotificationManager:
         # This would integrate with email/SMS/push notifications
         logger.info(f"Reminder: Follow up on application for {app_data.get('title', 'job')}")
 
-# Global instances
-follow_up_manager = FollowUpManager()
-notification_manager = NotificationManager()
+# Instances should be created with proper dependency injection in main.py

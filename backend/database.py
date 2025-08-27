@@ -462,5 +462,5 @@ class DatabaseManager:
                 """
                 await conn.execute(query, *values)
 
-# Global database manager instance
-db_manager = DatabaseManager()
+# Database manager should be instantiated where needed
+# Global instance removed for proper dependency injection

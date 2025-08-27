@@ -14,8 +14,8 @@ import asyncio
 import logging
 
 # Import our clean database and follow-up systems
-from database import db_manager
-from follow_up_system import follow_up_manager, notification_manager
+from database import DatabaseManager
+from follow_up_system import FollowUpManager, NotificationManager
 
 load_dotenv()
 
@@ -23,8 +23,11 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Initialize OpenAI client
+# Initialize shared instances with proper dependency injection
+db_manager = DatabaseManager()
 openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+follow_up_manager = FollowUpManager(db_manager, openai_client)
+notification_manager = NotificationManager()
 
 # Modern FastAPI lifespan management
 @asynccontextmanager
@@ -83,6 +86,7 @@ class JobSummary(BaseModel):
     full_description: str
     salary: Optional[str] = None
     job_type: Optional[str] = None
+    ai_confidence_score: Optional[float] = None
 
 class ApplicationData(BaseModel):
     job_id: str
@@ -143,13 +147,15 @@ def extract_job_from_url(url: str) -> dict:
             title_elem = soup.find('h1') or soup.find('title')
             title = title_elem.text.strip() if title_elem else ""
             
-            # Try to find job description
-            desc_candidates = soup.find_all(['div', 'section'], class_=lambda x: x and any(
-                keyword in x.lower() for keyword in ['description', 'job', 'role', 'content']
-            ))
-            
-            if desc_candidates:
-                description = max(desc_candidates, key=lambda x: len(x.text)).text.strip()
+            # Try to find job description - simplified approach
+            desc_elem = soup.find('div', class_='description') or soup.find('div', id='description')
+            if desc_elem:
+                description = desc_elem.text.strip()
+            else:
+                # Fallback to largest text block
+                all_divs = soup.find_all('div')
+                if all_divs:
+                    description = max(all_divs, key=lambda x: len(x.get_text())).get_text().strip()
         
         return {
             "title": title,
@@ -188,7 +194,7 @@ def summarize_job_with_ai(job_data: dict) -> dict:
             max_tokens=500
         )
         
-        ai_response = response.choices[0].message.content.strip()
+        ai_response = (response.choices[0].message.content or "").strip()
         summary = json.loads(ai_response)
         
         return {
@@ -343,7 +349,7 @@ async def prepare_application_assistance_v2(job_data: dict) -> ApplicationData:
             max_tokens=800
         )
         
-        ai_response = response.choices[0].message.content.strip()
+        ai_response = (response.choices[0].message.content or "").strip()
         assistance_data = json.loads(ai_response)
         
     except Exception as e:
