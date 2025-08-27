@@ -72,6 +72,8 @@ class DatabaseManager:
                     job_type TEXT,
                     status TEXT DEFAULT 'pending',
                     ai_confidence_score FLOAT,
+                    screenshot_data BYTEA,
+                    html_content TEXT,
                     created_at TIMESTAMP DEFAULT NOW(),
                     updated_at TIMESTAMP DEFAULT NOW()
                 )
@@ -177,8 +179,9 @@ class DatabaseManager:
             await conn.execute("""
                 INSERT INTO jobs (
                     id, title, company, location, url, responsibilities, 
-                    qualifications, full_description, salary, job_type, ai_confidence_score
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                    qualifications, full_description, salary, job_type, ai_confidence_score,
+                    screenshot_data, html_content
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             """, 
                 job_id,
                 job_data['title'],
@@ -190,7 +193,9 @@ class DatabaseManager:
                 job_data.get('full_description'),
                 job_data.get('salary'),
                 job_data.get('job_type'),
-                job_data.get('ai_confidence_score', 0.8)
+                job_data.get('ai_confidence_score', 0.8),
+                job_data.get('screenshot_data'),
+                job_data.get('html_content')
             )
             
             return job_id

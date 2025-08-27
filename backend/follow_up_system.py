@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 class FollowUpManager:
     """Manages intelligent follow-up questions and mentor guidance"""
     
-    def __init__(self, db_manager, openai_client: OpenAI):
+    def __init__(self, db_manager, openai_client: Optional[OpenAI]):
         self.db_manager = db_manager
         self.openai_client = openai_client
         

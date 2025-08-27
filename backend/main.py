@@ -16,6 +16,7 @@ import logging
 # Import our clean database and follow-up systems
 from database import DatabaseManager
 from follow_up_system import FollowUpManager, NotificationManager
+from mcp_integration import get_mcp_orchestrator, MCPSpreadsheetTracker
 
 load_dotenv()
 
@@ -25,7 +26,15 @@ logger = logging.getLogger(__name__)
 
 # Initialize shared instances with proper dependency injection
 db_manager = DatabaseManager()
-openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+
+# Safe OpenAI client initialization
+openai_api_key = os.getenv("OPENAI_API_KEY")
+if not openai_api_key:
+    logger.warning("OPENAI_API_KEY not set - AI features will be limited")
+    openai_client = None
+else:
+    openai_client = OpenAI(api_key=openai_api_key)
+
 follow_up_manager = FollowUpManager(db_manager, openai_client)
 notification_manager = NotificationManager()
 
@@ -99,6 +108,28 @@ class ApplicationData(BaseModel):
 
 # Database initialization is now handled in the lifespan manager
 # Using PostgreSQL with enhanced ML features and preference learning
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint for deployment verification"""
+    return {
+        "status": "healthy",
+        "service": "JobSwipe AI API",
+        "version": "2.0.0",
+        "timestamp": datetime.now().isoformat(),
+        "openai_available": openai_client is not None,
+        "database_initialized": db_manager.pool is not None
+    }
+
+@app.get("/")
+async def root():
+    """Root endpoint with API information"""
+    return {
+        "message": "JobSwipe AI API",
+        "version": "2.0.0",
+        "docs": "/docs",
+        "health": "/health"
+    }
 
 def extract_job_from_url(url: str) -> dict:
     """Extract job details from various job site URLs"""
@@ -189,6 +220,13 @@ def summarize_job_with_ai(job_data: dict) -> dict:
         "qualifications": ["qualification 1", "qualification 2", "qualification 3"]
     }}
     """
+    
+    if not openai_client:
+        logger.warning("OpenAI client not available - returning fallback summary")
+        return {
+            "responsibilities": ["Extract job responsibilities", "Analyze requirements", "Complete tasks"],
+            "qualifications": ["Relevant experience", "Required skills", "Education background"]
+        }
     
     try:
         response = openai_client.chat.completions.create(
@@ -346,14 +384,23 @@ async def prepare_application_assistance_v2(job_data: dict) -> ApplicationData:
         }}
         """
         
-        response = openai_client.chat.completions.create(
-            model="gpt-3.5-turbo",
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=800
-        )
-        
-        ai_response = (response.choices[0].message.content or "").strip()
-        assistance_data = json.loads(ai_response)
+        if not openai_client:
+            logger.warning("OpenAI client not available - returning fallback assistance")
+            assistance_data = {
+                "cover_letter_points": ["Highlight relevant experience", "Match job requirements", "Show enthusiasm"],
+                "resume_keywords": ["Professional skills", "Industry experience", "Technical abilities"],
+                "common_questions": {"Why this role?": "Research the company and role thoroughly"},
+                "strategy_tips": ["Customize your application", "Follow up professionally", "Prepare for interviews"]
+            }
+        else:
+            response = openai_client.chat.completions.create(
+                model="gpt-3.5-turbo",
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=800
+            )
+            
+            ai_response = (response.choices[0].message.content or "").strip()
+            assistance_data = json.loads(ai_response)
         
     except Exception as e:
         logger.error(f"AI assistance generation failed: {e}")
@@ -511,6 +558,85 @@ async def get_dashboard_stats():
     except Exception as e:
         logger.error(f"Error getting dashboard stats: {e}")
         raise HTTPException(status_code=500, detail="Failed to get statistics")
+
+# New MCP Automation Endpoints
+@app.post("/mcp/sync-sheets")
+async def sync_from_google_sheets():
+    """Sync jobs from Google Sheets and process them automatically"""
+    try:
+        orchestrator = await get_mcp_orchestrator()
+        processed_count = await orchestrator.sync_jobs_from_sheets()
+        
+        return {
+            "status": "success", 
+            "processed_jobs": processed_count,
+            "message": f"Successfully processed {processed_count} jobs from Google Sheets"
+        }
+        
+    except Exception as e:
+        logger.error(f"Error syncing from Google Sheets: {e}")
+        raise HTTPException(status_code=500, detail="Failed to sync from Google Sheets")
+
+@app.get("/mcp/dashboard")
+async def get_mcp_dashboard():
+    """Get comprehensive MCP dashboard with recent jobs, follow-ups, and stats"""
+    try:
+        orchestrator = await get_mcp_orchestrator()
+        dashboard_data = await orchestrator.get_mcp_dashboard_data()
+        
+        return dashboard_data
+        
+    except Exception as e:
+        logger.error(f"Error getting MCP dashboard: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get MCP dashboard")
+
+@app.post("/mcp/process-url")
+async def process_job_url_with_mcp(job_url: JobURL):
+    """Process a single job URL with full MCP pipeline (screenshot + AI follow-ups)"""
+    try:
+        orchestrator = await get_mcp_orchestrator()
+        
+        # Create job entry for processing
+        job_entry = {
+            'url': str(job_url.url),
+            'status': 'pending'
+        }
+        
+        success = await orchestrator._process_single_job(job_entry)
+        
+        if success:
+            return {
+                "status": "success",
+                "message": "Job processed successfully with screenshots and AI follow-ups",
+                "url": str(job_url.url)
+            }
+        else:
+            raise HTTPException(status_code=400, detail="Failed to process job")
+            
+    except Exception as e:
+        logger.error(f"Error processing job URL with MCP: {e}")
+        raise HTTPException(status_code=500, detail="Failed to process job URL")
+
+@app.get("/export/mcp-data")
+async def export_mcp_data():
+    """Export comprehensive data for MCP integration (legacy compatibility)"""
+    try:
+        # Legacy compatibility wrapper
+        tracker = MCPSpreadsheetTracker()
+        
+        tracked_jobs = await tracker.get_tracked_jobs()
+        application_updates = await tracker.get_application_updates()
+        
+        return {
+            "tracked_jobs": tracked_jobs,
+            "application_updates": application_updates,
+            "export_timestamp": datetime.now().isoformat(),
+            "mcp_version": "2.0"
+        }
+        
+    except Exception as e:
+        logger.error(f"Error exporting MCP data: {e}")
+        raise HTTPException(status_code=500, detail="Failed to export MCP data")
 
 if __name__ == "__main__":
     import uvicorn

@@ -30,3 +30,12 @@ schedule==1.2.0
 
 # Validation and schemas
 jsonschema==4.20.0
+
+# Google Sheets and MCP integration
+google-auth==2.23.4
+google-auth-oauthlib==1.1.0
+google-auth-httplib2==0.1.1
+google-api-python-client==2.108.0
+
+# Screenshot and automation
+playwright==1.40.0
