@@ -1,5 +1,7 @@
 # JobSwipe AI - TikTok for Job Discovery
 
+> **Latest Update (Aug 2025)**: ✅ Complete system overhaul with PostgreSQL migration, full React frontend, and enhanced ML-driven follow-up system.
+
 > **Swipe Through Jobs Like TikTok. Find Your Next Opportunity in Seconds.**
 
 JobSwipe AI is a revolutionary job discovery platform that transforms the tedious process of job hunting into an engaging, TikTok-style experience. With intelligent follow-up questions, Tier 2 assisted applications, and seamless MCP integration, it's your personal job application mentor.
