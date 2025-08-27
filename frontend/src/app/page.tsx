@@ -7,6 +7,7 @@ import JobCard from "@/components/JobCard";
 import URLInput from "@/components/URLInput";
 import ApplicationAssistant from "@/components/ApplicationAssistant";
 import FollowUpSystem from "@/components/FollowUpSystem";
+import { buildApiUrl } from "@/config/env";
 import toast from "react-hot-toast";
 
 interface Job {
@@ -39,7 +40,7 @@ export default function Home() {
 
   const checkPendingFollowUps = async () => {
     try {
-      const response = await fetch('http://localhost:8000/follow-up/questions');
+      const response = await fetch(buildApiUrl('/follow-up/questions'));
       const data = await response.json();
       setPendingFollowUps(data.questions?.length || 0);
       
@@ -69,7 +70,7 @@ export default function Home() {
     if (!currentJob) return;
 
     try {
-      const response = await fetch(`http://localhost:8000/jobs/${currentJob.id}/action`, {
+      const response = await fetch(buildApiUrl(`/jobs/${currentJob.id}/action`), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

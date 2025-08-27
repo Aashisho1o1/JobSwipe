@@ -8,9 +8,19 @@ JobSwipe AI is a revolutionary job discovery platform that transforms the tediou
 
 ## 🚀 Quick Start
 
-### Easy Launch (Recommended)
+### Local Development
 ```bash
+# Launch locally
 ./launch.sh
+```
+
+### Production Deployment
+```bash
+# Deploy to Railway + Vercel
+./railway-deploy.sh
+
+# Or follow the detailed guide
+See DEPLOYMENT_GUIDE.md
 ```
 
 ### Manual Setup

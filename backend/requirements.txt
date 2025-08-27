@@ -23,7 +23,7 @@ python-dotenv==1.0.0
 aiofiles==23.2.1
 
 # PostgreSQL drivers for Railway
-asyncpg==0.29.0
+asyncpg>=0.30.0
 
 # Enhanced system dependencies
 schedule==1.2.0

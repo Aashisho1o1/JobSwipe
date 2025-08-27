@@ -126,7 +126,7 @@ export default function JobCard({ job, onSwipe, onAction }: JobCardProps) {
 
   return (
     <motion.div
-      className="relative w-full max-w-sm mx-auto h-[600px] select-none"
+      className="relative w-full max-w-sm mx-auto h-[600px] select-none bg-white rounded-3xl shadow-2xl overflow-hidden border border-gray-100"
       drag
       dragConstraints={{ left: 0, right: 0, top: 0, bottom: 0 }}
       dragElastic={0.2}
@@ -141,7 +141,6 @@ export default function JobCard({ job, onSwipe, onAction }: JobCardProps) {
       style={{
         backgroundColor: getSwipeColor(),
       }}
-      className="bg-white rounded-3xl shadow-2xl overflow-hidden border border-gray-100"
     >
       {/* Swipe Direction Indicator */}
       {isDragging && getSwipeIcon() && (
