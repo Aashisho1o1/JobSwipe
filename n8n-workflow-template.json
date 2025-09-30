@@ -1,0 +1,237 @@
+{
+  "name": "JobSwipe AI - Job Processing Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jobswipe-webhook",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.job_url }}",
+        "options": {
+          "headers": {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+          }
+        }
+      },
+      "id": "http-scrape",
+      "name": "Scrape Job Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract basic job info from HTML\nconst html = $input.first().json.data;\nconst jobUrl = $('Webhook Trigger').first().json.body.job_url;\n\n// Simple regex extraction (basic approach)\nconst titleMatch = html.match(/<h1[^>]*>([^<]+)<\\/h1>/);\nconst title = titleMatch ? titleMatch[1].trim() : 'Job Title Not Found';\n\n// Extract text content\nconst textContent = html.replace(/<[^>]*>/g, ' ').replace(/\\s+/g, ' ').trim();\n\nreturn [{\n  json: {\n    job_url: jobUrl,\n    title: title,\n    raw_html: html,\n    text_content: textContent.substring(0, 5000), // First 5000 chars\n    extracted_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "extract-html",
+      "name": "Extract HTML Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "resource": "text",
+        "operation": "message",
+        "model": "gpt-3.5-turbo",
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "=Extract and analyze this job posting. Return ONLY valid JSON with this exact structure:\n\n{\n  \"title\": \"Job Title\",\n  \"company\": \"Company Name\",\n  \"location\": \"Location\",\n  \"responsibilities\": [\"resp1\", \"resp2\", \"resp3\"],\n  \"qualifications\": [\"qual1\", \"qual2\", \"qual3\"],\n  \"follow_up_questions\": [\"question1\", \"question2\", \"question3\"],\n  \"salary\": \"Salary range if mentioned, otherwise null\",\n  \"job_type\": \"full-time/part-time/contract\"\n}\n\nJob Content:\n{{ $json.text_content }}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3,
+          "maxTokens": 1000
+        }
+      },
+      "id": "openai-analysis",
+      "name": "AI Job Analysis",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [850, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "1",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse AI response and format for JobSwipe API\nconst htmlData = $('Extract HTML Data').first().json;\nconst aiResponse = $json.message.content;\n\n// Parse JSON from AI response\nlet aiData;\ntry {\n  // Remove markdown code blocks if present\n  const jsonStr = aiResponse.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  aiData = JSON.parse(jsonStr);\n} catch (error) {\n  // Fallback if parsing fails\n  aiData = {\n    title: htmlData.title,\n    company: 'Unknown Company',\n    location: '',\n    responsibilities: ['Review full job description'],\n    qualifications: ['See original posting'],\n    follow_up_questions: ['What are the key technologies used?', 'What is the team size?'],\n    salary: null,\n    job_type: 'full-time'\n  };\n}\n\n// Format final payload\nreturn [{\n  json: {\n    job_url: htmlData.job_url,\n    job_data: {\n      title: aiData.title,\n      company: aiData.company,\n      location: aiData.location,\n      description: htmlData.text_content.substring(0, 2000),\n      responsibilities: aiData.responsibilities || [],\n      qualifications: aiData.qualifications || [],\n      salary: aiData.salary,\n      job_type: aiData.job_type\n    },\n    follow_up_questions: aiData.follow_up_questions || [],\n    html_content: htmlData.raw_html,\n    screenshot_url: null,\n    workflow_id: $workflow.id,\n    processed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "format-data",
+      "name": "Format for API",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8000/webhooks/n8n-job-processed",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=",
+              "value": "={{ $json }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "send-to-api",
+      "name": "Send to JobSwipe API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SPREADSHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Job Tracking Spreadsheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "list",
+          "cachedResultName": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Job Title": "={{ $('Format for API').first().json.job_data.title }}",
+            "Company": "={{ $('Format for API').first().json.job_data.company }}",
+            "Location": "={{ $('Format for API').first().json.job_data.location }}",
+            "URL": "={{ $('Format for API').first().json.job_url }}",
+            "Status": "Pending Review",
+            "Date Added": "={{ $('Format for API').first().json.processed_at }}",
+            "Salary": "={{ $('Format for API').first().json.job_data.salary }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "google-sheets",
+      "name": "Save to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1250, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "2",
+          "name": "Google Sheets OAuth2"
+        }
+      },
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Return success response\nconst jobData = $('Format for API').first().json;\nconst apiResponse = $('Send to JobSwipe API').first().json;\n\nreturn [{\n  json: {\n    success: true,\n    message: 'Job processed successfully',\n    job_id: apiResponse.job_id,\n    job_title: jobData.job_data.title,\n    company: jobData.job_data.company,\n    processed_at: jobData.processed_at\n  }\n}];"
+      },
+      "id": "response",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1450, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Scrape Job Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Job Page": {
+      "main": [
+        [
+          {
+            "node": "Extract HTML Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract HTML Data": {
+      "main": [
+        [
+          {
+            "node": "AI Job Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Job Analysis": {
+      "main": [
+        [
+          {
+            "node": "Format for API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format for API": {
+      "main": [
+        [
+          {
+            "node": "Send to JobSwipe API",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Save to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to JobSwipe API": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2024-01-01T00:00:00.000Z",
+  "versionId": "1"
+}
